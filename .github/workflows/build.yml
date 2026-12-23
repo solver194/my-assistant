@@ -1,0 +1,50 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix flat files from upload
+        run: |
+          mkdir -p MyAssistant
+          [ -f MyAssistantApp.swift ] && mv MyAssistantApp.swift MyAssistant/
+          [ -f contentview.swift ] && mv contentview.swift MyAssistant/ContentView.swift
+          [ -f ContentView.swift ] && mv ContentView.swift MyAssistant/
+          ls -R
+      - name: Make logos
+        run: |
+          pip3 install Pillow -q --break-system-packages || pip3 install Pillow -q
+          python3 << 'PY'
+          from PIL import Image, ImageDraw
+          import os, json, math
+          def spark(draw, cx, cy, r, color):
+              pts=[]
+              for i in range(8):
+                  ang=math.pi/4*i - math.pi/2
+                  rad=r if i%2==0 else r*0.28
+                  pts.append((cx+math.cos(ang)*rad, cy+math.sin(ang)*rad))
+              draw.polygon(pts, fill=color)
+          def make(name, bg, fg):
+              img=Image.new("RGB",(1024,1024),bg); d=ImageDraw.Draw(img)
+              spark(d,470,430,300,fg); spark(d,740,300,80,fg)
+              d.arc([220,430,800,820], start=20, end=320, fill=fg, width=55)
+              path=f"MyAssistant/Assets.xcassets/{name}.appiconset"; os.makedirs(path, exist_ok=True)
+              img.save(f"{path}/icon1024.png")
+              json.dump({"images":[{"filename":"icon1024.png","idiom":"iphone","scale":"1x","size":"1024x1024"}],"info":{"author":"xcode","version":1}}, open(f"{path}/Contents.json","w"))
+          os.makedirs("MyAssistant/Assets.xcassets", exist_ok=True)
+          json.dump({"info":{"author":"xcode","version":1}}, open("MyAssistant/Assets.xcassets/Contents.json","w"))
+          make("AppIcon",(0,90,220),(255,255,255)); make("SparkBlack",(0,0,0),(255,255,255))
+          make("SparkYellow",(255,180,0),(255,255,255)); make("SparkWhite",(255,255,255),(0,0,0))
+          PY
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: xcodebuild -project MyAssistant.xcodeproj -scheme MyAssistant -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/MyAssistant.app Payload/
+          zip -r MyAssistant.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyAssistant-IPA
+          path: MyAssistant.ipa
